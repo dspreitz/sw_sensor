@@ -32,17 +32,27 @@ PREFIX = "arm-none-eabi-"
 # Add a task here to check it, too.
 TASKS = {
     "_Z20uSD_handler_runnablePv": "uSD_stack_buffer",  # uSD_handler.cpp
+    "_Z21communicator_runnablePv": "communicator_stack_buffer",  # communicator.cpp
 }
 
 # Indirect calls the call graph cannot see: caller -> possible callees.
 # FatFs reaches the SD card driver through the Diskio_drvTypeDef table
-# (FATFS/Target/sd_diskio.c).
+# (FATFS/Target/sd_diskio.c); the others call a function pointer they are
+# given or that is set once.
 INDIRECT_CALLS = {
     "disk_initialize": ["SD_initialize"],
     "disk_status": ["SD_status"],
     "disk_read": ["SD_read"],
     "disk_write": ["SD_write"],
     "disk_ioctl": ["SD_ioctl"],
+    # system_support.cpp: getTime_usec() is its only caller
+    "_Z24call_function_privilegedPvPFiS_E": ["_ZL19getTime_usec_helperPv"],
+    # signal callback of flex_file (uSD_helpers.cpp)
+    "_ZN34flexible_log_file_implementation_t11write_blockEPmm": ["_Z11sync_loggerv"],
+    # walker callbacks (heap_tlsf.c, tlsf.c)
+    "tlsf_walk_pool": ["heap_stats_walker", "integrity_walker", "default_walker"],
+    # stop hook: vTraceSetStopHook() is never called
+    "vTraceStop": [],
 }
 
 # Stacked on the task stack on top of the deepest frame:

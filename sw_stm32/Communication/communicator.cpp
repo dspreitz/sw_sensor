@@ -528,12 +528,13 @@ communicator_runnable (void*)
 }         // task runnable
 
 #define STACKSIZE 2048
-static uint32_t __ALIGNED(STACKSIZE*sizeof(uint32_t)) stack_buffer[STACKSIZE];
+// named after the task: scripts/check_stack_usage.py finds it by name
+static uint32_t __ALIGNED(STACKSIZE*sizeof(uint32_t)) communicator_stack_buffer[STACKSIZE];
 
 static ROM TaskParameters_t p =
   { communicator_runnable, "COM",
   STACKSIZE, 0,
-  STANDARD_TASK_PRIORITY, stack_buffer,
+  STANDARD_TASK_PRIORITY, communicator_stack_buffer,
     {
       { COMMON_BLOCK, COMMON_SIZE,  portMPU_REGION_READ_WRITE },
       { (void *)0x080C0000, 0x00040000, portMPU_REGION_READ_WRITE}, // EEPROM

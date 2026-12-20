@@ -1,7 +1,8 @@
 """Tests for scripts/check_stack_usage.py with hand-written call graphs.
 
 The frame sizes of the uSD task cases are those gcc 14.3 reported for
-master c97e4ea (before and after the fix for #331).
+master c97e4ea (before and after the fix for #331), those of the
+communicator task for master 850c16e.
 """
 
 import contextlib
@@ -10,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("SW_STM32_SCRIPTS",
@@ -17,6 +19,7 @@ sys.path.insert(0, os.environ.get("SW_STM32_SCRIPTS",
 import check_stack_usage as csu  # noqa: E402
 
 ENTRY = "_Z20uSD_handler_runnablePv"
+COM_ENTRY = "_Z21communicator_runnablePv"
 CONTEXT = csu.CONTEXT_BYTES
 
 
@@ -43,6 +46,13 @@ def chain(*frames):
 
 
 class CheckStackUsage(unittest.TestCase):
+    """One task: the uSD task"""
+
+    def setUp(self):
+        patcher = mock.patch.dict(csu.TASKS, {ENTRY: "uSD_stack_buffer"}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
 
     def run_check(self, files, stack=8192, reserve=512):
         with tempfile.TemporaryDirectory() as d:
@@ -95,6 +105,24 @@ class CheckStackUsage(unittest.TestCase):
         status, out = self.run_check([fatfs, driver])
         self.assertEqual(status, 1, out)
         self.assertIn("SD_read", out)
+
+    def test_function_pointer_with_known_target(self):
+        # write_block calls the signal callback of flex_file: sync_logger
+        title = "_ZN34flexible_log_file_implementation_t11write_blockEPmm"
+        text = chain((ENTRY, 100), (title, 32)) + node("__indirect_call") \
+            + edge(title, "__indirect_call")
+        callback = chain(("_Z11sync_loggerv", 7600))
+        status, out = self.run_check([text, callback])
+        self.assertEqual(status, 1, out)
+        self.assertIn("_Z11sync_loggerv", out)
+        self.assertNotIn("indirect calls not followed", out)
+
+    def test_function_pointer_that_is_never_set(self):
+        text = chain((ENTRY, 100), ("vTraceStop", 8)) + node("__indirect_call") \
+            + edge("vTraceStop", "__indirect_call")
+        status, out = self.run_check([text])
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("indirect calls not followed", out)
 
     def test_other_indirect_calls_are_listed(self):
         text = chain((ENTRY, 100), ("write_block", 32)) + node("__indirect_call") \
@@ -174,6 +202,42 @@ class CheckStackUsage(unittest.TestCase):
         status, out = self.run_check([self.task(352, [("read_init_file", 3200),
                                                       ("ASCII_file_reader", 24)])])
         self.assertEqual(status, 0, out)
+
+
+class CommunicatorTask(unittest.TestCase):
+    """Both checked tasks; the communicator's deepest chain is the Kalman
+    filter (frames of master 850c16e, 7288 bytes in all)"""
+
+    KALMAN = ((COM_ENTRY, 1216), ("organizer_on_new_information", 40),
+              ("organizer_on_new_imu", 16), ("update_at_100_Hz", 72),
+              ("navigator_update_at_100Hz", 160), ("AHRS_ins_vel_update", 408),
+              ("ins_vel_update", 368), ("predict", 1624), ("kalman_udu_predict", 3232),
+              ("matmul", 80), ("sgemm_", 72))
+
+    def run_check(self, com_stack):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "usd.c.ci").write_text(chain((ENTRY, 3000)))
+            Path(d, "com.c.ci").write_text(chain(*self.KALMAN))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = csu.main([d, "--stack-size", "uSD_stack_buffer=8192",
+                                   "--stack-size", f"communicator_stack_buffer={com_stack}"])
+            return status, out.getvalue()
+
+    def test_both_tasks_are_checked(self):
+        self.assertEqual(csu.TASKS[ENTRY], "uSD_stack_buffer")
+        self.assertEqual(csu.TASKS[COM_ENTRY], "communicator_stack_buffer")
+
+    def test_communicator_fits(self):
+        status, out = self.run_check(8192)
+        self.assertEqual(status, 0, out)
+        self.assertIn(f"worst case {7288 + CONTEXT} bytes", out)
+        self.assertIn(f"{8192 - 7288 - CONTEXT} free", out)
+
+    def test_communicator_overflow_fails(self):
+        status, out = self.run_check(7800)
+        self.assertEqual(status, 1, out)
+        self.assertIn("ERROR: ", out)
 
 
 if __name__ == "__main__":

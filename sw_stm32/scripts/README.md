@@ -53,9 +53,11 @@ than 512 bytes would stay free (#331):
     python3 scripts/ci_build.py --callgraph
     python3 scripts/check_stack_usage.py Release-ci
 
-Checked tasks are listed in `TASKS` (so far the uSD task). The analysis
-cannot see calls through function pointers and virtual functions; the
-FatFs disk driver calls are added by hand (`INDIRECT_CALLS`), other
+Checked tasks are listed in `TASKS`: the uSD task and the communicator.
+The stack buffer is found by its symbol name, so it needs a name of its
+own (not `stack_buffer` as in several files). The analysis cannot see
+calls through function pointers and virtual functions; the known ones
+(FatFs disk driver, callbacks) are added by hand (`INDIRECT_CALLS`), other
 indirect calls and functions without stack information (libc, libgcc) are
 listed in the output. The host test `tests/stack_usage` checks the script
 itself.
