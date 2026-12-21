@@ -18,6 +18,7 @@ Usage (from sw_stm32/ or anywhere):
     python3 scripts/ci_build.py [--config Release] [--build-dir DIR]
                                 [--json FILE] [--warn-usage PERCENT]
                                 [--fail-usage REGION=PERCENT ...]
+                                [--max-warnings N]
 """
 
 import argparse
@@ -182,6 +183,24 @@ def supported(flag):
     return r.returncode == 0
 
 
+LINK_WARNING = re.compile(r"^.*\bwarning: .*$", re.M)
+
+
+def check_warnings(compiler, linker, limit):
+    """Compare the number of compiler (unique) and linker warnings with the limit.
+
+    compiler: (kind, flag, file, line, msg) tuples, linker: warning lines.
+    Returns the lines to print and True if the limit is exceeded."""
+    warnings = [d for d in compiler if d[0] == "warning"]
+    total = len(warnings) + len(linker)
+    if limit is None or total <= limit:
+        return [], False
+    lines = [f"ERROR: {total} compiler and linker warnings, at most {limit} allowed:"]
+    lines += [f"  {f}:{l}: {msg} [{flag}]" for _, flag, f, l, msg in warnings]
+    lines += [f"  (link) {w}" for w in linker]
+    return lines, True
+
+
 DIAG = re.compile(r"^(?P<file>[^:\s][^:]*):(?P<line>\d+):(?:\d+:)? (?P<kind>warning|error): (?P<msg>.*?)(?: \[(?P<flag>-W[^\]]+|-f[^\]]+)\])?$", re.M)
 
 
@@ -195,6 +214,8 @@ def main():
                     help="fail if a memory region is used above PERCENT, e.g. FLASH=95")
     ap.add_argument("--callgraph", action="store_true",
                     help="also write call graphs (*.ci) for check_stack_usage.py")
+    ap.add_argument("--max-warnings", type=int, metavar="N",
+                    help="fail if there are more than N compiler and linker warnings")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count())
     args = ap.parse_args()
 
@@ -255,6 +276,7 @@ def main():
     summary = {"compiler": version, "config": args.config, "sources": len(sources), "failed": failed,
                "warnings": {f"{k} {fl}": n for (k, fl), n in by_flag.items()}, "memory": {}}
     status = 1 if failed else 0
+    link_warnings = []
 
     if not failed:
         link = cfg.options("", "cpp.linker")
@@ -278,6 +300,7 @@ def main():
         else:
             if r.stderr.strip():
                 print(r.stderr)
+            link_warnings = LINK_WARNING.findall(r.stderr)
             subprocess.run([PREFIX + "objcopy", "-O", "binary", str(elf), str(out / f"{project}.bin")], check=True)
             for m in re.finditer(r"^\s*(\w+):\s+(\d+)\s*(\w?B)\s+(\d+)\s*(\w?B)\s+([\d.]+)%", r.stdout, re.M):
                 unit = {"B": 1, "KB": 1024, "MB": 1024 * 1024, "GB": 1024 ** 3}
@@ -293,6 +316,13 @@ def main():
                     status = 3
                 elif mem["percent"] > args.warn_usage:
                     print(f"note: {region} {mem['percent']:.1f}% used")
+
+    summary["link_warnings"] = link_warnings
+    lines, exceeded = check_warnings(unique, link_warnings, args.max_warnings)
+    if lines:
+        print("\n".join(lines))
+    if exceeded and status == 0:
+        status = 4
 
     if args.json:
         args.json.write_text(json.dumps(summary, indent=1))

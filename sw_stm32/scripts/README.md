@@ -28,6 +28,11 @@ settings), and reports memory usage per region and compiler warnings:
 
     python3 scripts/ci_build.py [--config Release] [--json summary.json]
 
+`--max-warnings N` fails the build (exit status 4) if there are more than N
+compiler and linker warnings, and lists them. The CI build uses
+`--max-warnings 0`: the firmware builds without warnings with the settings in
+`.cproject`, and a new warning fails the pull request.
+
 The GitHub workflow `.github/workflows/firmware-build.yml` builds every
 pull request and every push to `master`, and compares memory usage with the
 PR's base. In larus-breeze/sw_sensor it builds with STM32CubeIDE
